@@ -1,0 +1,67 @@
+# VFast
+
+Ứng dụng VPN/proxy Android gọn nhẹ cho link `vless://`, `vmess://`, `trojan://`, `ss://`. Viết bằng Kotlin + Jetpack Compose, chạy Xray-core qua `libv2ray` (AndroidLibXrayLite), dùng `VpnService` của Android, không cần root.
+
+## Tính năng
+
+- Dán link từ bộ nhớ tạm hoặc nhập tay.
+- Hỗ trợ VLESS, VMess, Trojan, Shadowsocks.
+- Transport: TCP, WebSocket, httpupgrade, gRPC, h2, kcp.
+- TLS/Reality: SNI, ALPN, fingerprint, flow.
+- Bật/tắt VPN một chạm, thông báo trạng thái, đồng hồ phiên, nhật ký realtime.
+- DNS đi qua tunnel; IP nội bộ (LAN, loopback) đi trực tiếp.
+- Giao diện tối nền nâu than, accent cam đất; không quảng cáo, không analytics, không gọi server lạ.
+
+## Cài đặt
+
+Tải APK ở mục **Releases**:
+
+- `VFast-1.0.0-arm64-v8a.apk` cho hầu hết điện thoại Android hiện nay.
+- `VFast-1.0.0-armeabi-v7a.apk` cho máy 32-bit.
+
+Kiểm tra SHA-256 trong `SHA256SUMS.txt` trước khi cài.
+
+1. Cài APK, cho phép cài từ nguồn không rõ.
+2. Mở VFast, dán link máy chủ vào ô **THÊM LINK**, bấm **Thêm**.
+3. Chọn máy chủ, bấm **KẾT NỐI**, đồng ý hộp thoại VPN.
+4. Kiểm tra IP tại `https://ifconfig.me`.
+
+## Build từ nguồn
+
+Yêu cầu:
+
+- JDK 17 trở lên.
+- Android SDK: platform `android-35`, build-tools `35.0.0`.
+- Gradle 8.9 (hoặc dùng wrapper nếu tạo).
+
+`app/libs/libv2ray.aar` lấy từ [2dust/AndroidLibXrayLite](https://github.com/2dust/AndroidLibXrayLite/releases) bản `v26.12.31`.
+
+```bash
+export ANDROID_HOME=/path/to/android-sdk
+export JAVA_HOME=/path/to/jdk
+gradle assembleRelease
+```
+
+APK nằm ở `app/build/outputs/apk/release/`.
+
+Ký release: đặt keystore tại `keystore/vfast.jks` (không commit), đặt biến môi trường `VFAST_STORE_PASS`, `VFAST_KEY_PASS`. Không có keystore thì build dùng debug key.
+
+## Cấu trúc mã
+
+| File | Vai trò |
+| --- | --- |
+| `Profile.kt` | Model cấu hình, parser link, lưu trữ SharedPreferences |
+| `XrayConfig.kt` | Sinh JSON cấu hình Xray (tun inbound, outbound protocol) |
+| `VFastService.kt` | VpnService, dựng tun, chạy CoreController, thông báo |
+| `AppState.kt` | Trạng thái, log, thời gian kết nối |
+| `MainActivity.kt` | Giao diện Compose |
+
+## Ghi chú kỹ thuật
+
+- `libv2ray` 26.12.31 dùng cấu hình outbound dạng flat (`address`, `port`, `id` nằm trực tiếp trong `settings`), không dùng `vnext`.
+- `app/libs/libv2ray.aar` chứa `.so` cho arm64-v8a, armeabi-v7a, x86, x86_64; bản build hiện tại tách APK theo ABI.
+- Không có cơ chế tự kết nối lại hay chống rò rỉ DNS nâng cao ngoài DNS qua tunnel.
+
+## Giấy phép
+
+Mã ứng dụng: dùng tự do cho mục đích cá nhân. `libv2ray`/Xray-core theo giấy phép MPL-2.0 (xem tài liệu AndroidLibXrayLite và XTLS/Xray-core).
