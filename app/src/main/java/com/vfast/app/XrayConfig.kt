@@ -5,7 +5,7 @@ import org.json.JSONObject
 
 object XrayConfig {
 
-    fun build(p: Profile): String {
+    fun build(p: Profile, lanShare: Boolean = false): String {
         val root = JSONObject()
         root.put("stats", JSONObject())
         root.put("log", JSONObject().put("loglevel", "warning"))
@@ -30,7 +30,22 @@ object XrayConfig {
             .put("sniffing", JSONObject()
                 .put("enabled", true)
                 .put("destOverride", JSONArray(listOf("http", "tls", "quic"))))
-        root.put("inbounds", JSONArray().put(inbound))
+        val inbounds = JSONArray().put(inbound)
+        if (lanShare) {
+            inbounds.put(JSONObject()
+                .put("tag", "lan-socks")
+                .put("listen", "0.0.0.0")
+                .put("port", 10808)
+                .put("protocol", "socks")
+                .put("settings", JSONObject()
+                    .put("auth", "noauth")
+                    .put("udp", true)
+                    .put("userLevel", 8))
+                .put("sniffing", JSONObject()
+                    .put("enabled", true)
+                    .put("destOverride", JSONArray(listOf("http", "tls", "quic")))))
+        }
+        root.put("inbounds", inbounds)
 
         val outbounds = JSONArray()
         outbounds.put(proxyOutbound(p))

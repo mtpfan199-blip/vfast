@@ -32,6 +32,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -62,6 +64,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.net.HttpURLConnection
+import java.net.Inet4Address
+import java.net.NetworkInterface
 import java.net.URL
 
 private val Ink = Color(0xFF14110F)
@@ -92,6 +96,9 @@ private fun VFastApp() {
     var error by remember { mutableStateOf<String?>(null) }
     var subUrl by remember { mutableStateOf(ProfileStore.subscriptionUrl(ctx)) }
     var busyImport by remember { mutableStateOf(false) }
+    var autoMobile by remember { mutableStateOf(ProfileStore.autoMobile(ctx)) }
+    var autoWifi by remember { mutableStateOf(ProfileStore.autoWifi(ctx)) }
+    var lanShare by remember { mutableStateOf(ProfileStore.lanShare(ctx)) }
 
     val status by AppState.status.collectAsState()
     val logs by AppState.logs.collectAsState()
@@ -196,6 +203,7 @@ private fun VFastApp() {
     }
 
     LaunchedEffect(Unit) {
+        AutoConnectService.sync(ctx)
         val saved = ProfileStore.subscriptionUrl(ctx)
         if (saved.isNotBlank()) {
             val age = System.currentTimeMillis() - ProfileStore.subscriptionUpdatedAt(ctx)
@@ -352,7 +360,30 @@ private fun VFastApp() {
                     Text(it, color = Ember, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                 }
 
-                Spacer(Modifier.height(30.dp))
+                Spacer(Modifier.height(22.dp))
+                SectionLabel("TỰ ĐỘNG")
+                Spacer(Modifier.height(4.dp))
+                ToggleRow("Tự kết nối khi dùng 4G", "Đo máy chủ nhanh nhất rồi kết nối", autoMobile) { v ->
+                    autoMobile = v
+                    ProfileStore.setAutoMobile(ctx, v)
+                    AppState.log(if (v) "Bật tự kết nối 4G" else "Tắt tự kết nối 4G")
+                }
+                Rule()
+                ToggleRow("Tắt khi có Wi-Fi", "Ngắt tunnel khi vào Wi-Fi", autoWifi) { v ->
+                    autoWifi = v
+                    ProfileStore.setAutoWifi(ctx, v)
+                    AppState.log(if (v) "Bật tắt khi có Wi-Fi" else "Tắt tắt khi có Wi-Fi")
+                }
+                Rule()
+                val lanIp = remember { localIpv4() }
+                ToggleRow("Chia sẻ LAN (SOCKS5 :10808)", if (lanIp != null) "Máy khác dùng $lanIp:10808" else "Chưa có địa chỉ Wi-Fi", lanShare) { v ->
+                    lanShare = v
+                    ProfileStore.setLanShare(ctx, v)
+                    AppState.log(if (v) "Bật chia sẻ LAN, kết nối lại để áp dụng" else "Tắt chia sẻ LAN, kết nối lại để áp dụng")
+                }
+                Rule()
+
+                Spacer(Modifier.height(26.dp))
 
                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     ConnectButton(status, ::toggle)
@@ -407,6 +438,46 @@ private fun QuietAction(label: String, onClick: () -> Unit) {
             .clickable(onClick = onClick)
             .padding(horizontal = 2.dp, vertical = 6.dp)
     )
+}
+
+@Composable
+private fun ToggleRow(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = Bone, fontSize = 14.sp)
+            Text(hint, color = Muted, fontSize = 11.sp, lineHeight = 15.sp)
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Ink,
+                checkedTrackColor = Moss,
+                uncheckedThumbColor = Muted,
+                uncheckedTrackColor = Band,
+                uncheckedBorderColor = Line
+            )
+        )
+    }
+}
+
+private fun localIpv4(): String? {
+    return runCatching {
+        val candidates = ArrayList<Pair<String, String>>()
+        for (ni in NetworkInterface.getNetworkInterfaces()) {
+            if (!ni.isUp || ni.isLoopback) continue
+            for (addr in ni.inetAddresses) {
+                if (addr is Inet4Address && !addr.isLoopbackAddress && addr.isSiteLocalAddress) {
+                    candidates.add(ni.name to (addr.hostAddress ?: ""))
+                }
+            }
+        }
+        (candidates.firstOrNull { it.first.startsWith("wlan") } ?: candidates.firstOrNull())?.second
+    }.getOrNull()
 }
 
 @Composable

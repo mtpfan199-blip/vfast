@@ -66,6 +66,9 @@ object ProfileStore {
     private const val KEY_SELECTED = "selected"
     private const val KEY_SUB_URL = "sub_url"
     private const val KEY_SUB_TS = "sub_ts"
+    private const val KEY_AUTO_MOBILE = "auto_mobile"
+    private const val KEY_AUTO_WIFI = "auto_wifi"
+    private const val KEY_LAN_SHARE = "lan_share"
 
     fun load(ctx: Context): List<Profile> {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, "[]") ?: "[]"
@@ -99,6 +102,24 @@ object ProfileStore {
         if (url.isBlank()) e.remove(KEY_SUB_URL) else e.putString(KEY_SUB_URL, url)
         e.putLong(KEY_SUB_TS, System.currentTimeMillis()).apply()
     }
+
+    fun autoMobile(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_MOBILE, false)
+    fun autoWifi(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_AUTO_WIFI, false)
+    fun lanShare(ctx: Context): Boolean = prefs(ctx).getBoolean(KEY_LAN_SHARE, false)
+
+    fun setAutoMobile(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_MOBILE, on).apply()
+        AutoConnectService.sync(ctx)
+    }
+
+    fun setAutoWifi(ctx: Context, on: Boolean) {
+        prefs(ctx).edit().putBoolean(KEY_AUTO_WIFI, on).apply()
+        AutoConnectService.sync(ctx)
+    }
+
+    fun setLanShare(ctx: Context, on: Boolean) = prefs(ctx).edit().putBoolean(KEY_LAN_SHARE, on).apply()
+
+    private fun prefs(ctx: Context) = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }
 
 object LinkParser {

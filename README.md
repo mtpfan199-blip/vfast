@@ -10,6 +10,8 @@
 - Transport: TCP, WebSocket, httpupgrade, gRPC, h2, kcp.
 - TLS/Reality: SNI, ALPN, fingerprint, flow.
 - Bật/tắt VPN một chạm, thông báo trạng thái, đồng hồ phiên, nhật ký realtime.
+- **Tự động**: bật **Tự kết nối khi dùng 4G** (đo TCP tới từng máy chủ, chọn cái nhanh nhất) và **Tắt khi có Wi-Fi**; chạy nền bằng foreground service và tự khởi động lại sau reboot.
+- **Chia sẻ LAN**: bật SOCKS5 `0.0.0.0:10808` để thiết bị khác cùng Wi-Fi dùng chung tunnel (app hiển thị IP LAN + cổng).
 - Tự kết nối lại: sau khi kết nối, app đo lại tunnel mỗi 20 giây qua Xray; hai lần lỗi liên tiếp thì tự dựng lại tunnel (giống cơ chế ConnectionGuard của Neko).
 - DNS đi qua tunnel; IP nội bộ (LAN, loopback) đi trực tiếp.
 - Giao diện tối nền nâu than, accent cam đất; không quảng cáo, không analytics, không gọi server lạ.
@@ -18,8 +20,8 @@
 
 Tải APK ở mục **Releases**:
 
-- `VFast-1.0.1-arm64-v8a.apk` cho hầu hết điện thoại Android hiện nay.
-- `VFast-1.0.1-armeabi-v7a.apk` cho máy 32-bit.
+- `VFast-1.1.0-arm64-v8a.apk` cho hầu hết điện thoại Android hiện nay.
+- `VFast-1.1.0-armeabi-v7a.apk` cho máy 32-bit.
 
 Kiểm tra SHA-256 trong `SHA256SUMS.txt` trước khi cài.
 

@@ -42,7 +42,7 @@ class VFastService : VpnService() {
 
         fun disconnect(ctx: Context) {
             val i = Intent(ctx, VFastService::class.java).setAction(ACTION_DISCONNECT)
-            ctx.startService(i)
+            ContextCompat.startForegroundService(ctx, i)
         }
     }
 
@@ -75,6 +75,7 @@ class VFastService : VpnService() {
                 scope.launch { connectProfile(profile) }
             }
             ACTION_DISCONNECT -> {
+                startForegroundCompat("Đang ngắt kết nối…")
                 scope.launch { stopTunnel() }
             }
             else -> {
@@ -133,7 +134,7 @@ class VFastService : VpnService() {
             AppState.setStatus(VpnStatus.CONNECTING)
             AppState.log("Bắt đầu kết nối ${p.name} (${p.address}:${p.port})")
 
-            val config = XrayConfig.build(p)
+            val config = XrayConfig.build(p, ProfileStore.lanShare(this))
 
             val builder = Builder()
                 .setSession("VFast")
@@ -153,7 +154,8 @@ class VFastService : VpnService() {
 
             AppState.setStatus(VpnStatus.CONNECTED)
             AppState.log("Đã kết nối · core ${Libv2ray.checkVersionX()}")
-            notifyStatus("Đang bảo vệ kết nối")
+            val lanNote = if (ProfileStore.lanShare(this)) " · LAN SOCKS5 :10808" else ""
+            notifyStatus("Đang bảo vệ kết nối$lanNote")
             startGuard(p)
         } catch (t: Throwable) {
             AppState.log("Lỗi kết nối: ${t.message ?: t.javaClass.simpleName}")
