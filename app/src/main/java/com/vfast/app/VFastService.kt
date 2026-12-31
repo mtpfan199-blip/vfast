@@ -40,7 +40,8 @@ class VFastService : VpnService() {
             ContextCompat.startForegroundService(ctx, i)
         }
 
-        fun disconnect(ctx: Context) {
+        fun disconnect(ctx: Context, manual: Boolean = true) {
+            if (manual) AutoConnectService.pauseAuto(30_000)
             val i = Intent(ctx, VFastService::class.java).setAction(ACTION_DISCONNECT)
             ContextCompat.startForegroundService(ctx, i)
         }
@@ -141,7 +142,11 @@ class VFastService : VpnService() {
                 .setMtu(1500)
                 .addAddress("172.19.0.1", 30)
                 .addRoute("0.0.0.0", 0)
-                .addDnsServer("172.19.0.2")
+                // Carry IPv6 inside the tunnel too, otherwise IPv6-capable networks
+                // (Viettel 4G included) can leak traffic around the VPN.
+                .addAddress("fc00::10:1:0:1", 126)
+                .addRoute("::", 0)
+                .addDnsServer("1.1.1.1")
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
             runCatching { builder.addDisallowedApplication(packageName) }
             val fd = builder.establish() ?: throw IllegalStateException("Không tạo được giao diện VPN")

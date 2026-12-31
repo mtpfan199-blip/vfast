@@ -57,22 +57,57 @@ object XrayConfig {
         outbounds.put(JSONObject()
             .put("tag", "block")
             .put("protocol", "blackhole"))
+        outbounds.put(JSONObject()
+            .put("tag", "dns-out")
+            .put("protocol", "dns"))
         root.put("outbounds", outbounds)
 
-        val directRule = JSONObject()
+        val rules = JSONArray()
+        // Android sends every app's DNS to the tun; Xray must answer it internally.
+        // v2rayNG does the same with inboundTag tun + port 53 -> dns-out.
+        rules.put(JSONObject()
+            .put("type", "field")
+            .put("inboundTag", JSONArray(listOf("tun")))
+            .put("port", "53")
+            .put("outboundTag", "dns-out"))
+        if (lanShare) {
+            rules.put(JSONObject()
+                .put("type", "field")
+                .put("inboundTag", JSONArray(listOf("lan-socks")))
+                .put("port", "53")
+                .put("outboundTag", "dns-out"))
+        }
+        // Queries made by the DNS module itself must leave through the proxy.
+        rules.put(JSONObject()
+            .put("type", "field")
+            .put("inboundTag", JSONArray(listOf("dns-module")))
+            .put("outboundTag", "proxy"))
+        rules.put(JSONObject()
             .put("type", "field")
             .put("ip", JSONArray(listOf(
                 "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16",
                 "127.0.0.0/8", "169.254.0.0/16", "::1/128",
                 "fc00::/7", "fe80::/10")))
-            .put("outboundTag", "direct")
+            .put("outboundTag", "direct"))
         root.put("routing", JSONObject()
             .put("domainStrategy", "AsIs")
-            .put("rules", JSONArray().put(directRule)))
+            .put("rules", rules))
 
+        // DoH over the proxy avoids relying on UDP/53 support in the server.
+        // Host mappings keep DoH bootstrapping from recursing into this resolver.
+        val hosts = JSONObject()
+            .put("cloudflare-dns.com", JSONArray(listOf(
+                "104.16.248.249", "104.16.249.249",
+                "2606:4700::6810:f8f9", "2606:4700::6810:f9f9")))
+            .put("dns.cloudflare.com", JSONArray(listOf(
+                "162.159.61.8", "172.64.41.8",
+                "2a06:98c1:52::8", "2803:f800:53::8")))
         root.put("dns", JSONObject()
-            .put("hosts", JSONObject())
-            .put("servers", JSONArray().put("1.1.1.1")))
+            .put("tag", "dns-module")
+            .put("hosts", hosts)
+            .put("servers", JSONArray(listOf(
+                "https://cloudflare-dns.com/dns-query",
+                "tcp://1.1.1.1"))))
         return root.toString()
     }
 
@@ -93,9 +128,13 @@ object XrayConfig {
                     .put("serverName", p.sni.ifBlank { p.host.ifBlank { p.address } })
                     .put("allowInsecure", false)
                     .put("fingerprint", p.fingerprint.ifBlank { "chrome" })
-                if (p.alpn.isNotBlank()) {
-                    tls.put("alpn", JSONArray(p.alpn.split(",").map { it.trim() }.filter { it.isNotEmpty() }))
+                val alpn = when (net) {
+                    // WebSocket is HTTP/1.1; offering h2 makes Cloudflare answer with
+                    // an HTTP/2 SETTINGS frame and the WS handshake dies.
+                    "ws", "httpupgrade" -> listOf("http/1.1")
+                    else -> p.alpn.split(",").map { it.trim() }.filter { it.isNotEmpty() }
                 }
+                if (alpn.isNotEmpty()) tls.put("alpn", JSONArray(alpn))
                 st.put("security", "tls").put("tlsSettings", tls)
             }
             p.security == "reality" -> {
@@ -111,9 +150,7 @@ object XrayConfig {
         when (net) {
             "ws" -> {
                 val ws = JSONObject().put("path", p.path.ifBlank { "/" })
-                if (p.host.isNotBlank()) {
-                    ws.put("headers", JSONObject().put("Host", p.host))
-                }
+                if (p.host.isNotBlank()) ws.put("host", p.host)
                 st.put("wsSettings", ws)
             }
             "httpupgrade" -> {

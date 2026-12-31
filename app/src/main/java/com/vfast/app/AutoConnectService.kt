@@ -34,6 +34,14 @@ class AutoConnectService : android.app.Service() {
         private const val CHANNEL_ID = "vfast_auto"
         private const val NOTIF_ID = 43
 
+        @Volatile
+        private var pausedUntil = 0L
+
+        /** A manual stop must stay stopped; network callbacks see the VPN drop as a "new" mobile network. */
+        fun pauseAuto(ms: Long) {
+            pausedUntil = System.currentTimeMillis() + ms
+        }
+
         fun sync(ctx: Context) {
             val want = ProfileStore.autoMobile(ctx) || ProfileStore.autoWifi(ctx)
             val i = Intent(ctx, AutoConnectService::class.java)
@@ -82,11 +90,12 @@ class AutoConnectService : android.app.Service() {
         if (wifi && ProfileStore.autoWifi(this)) {
             if (AppState.status.value != VpnStatus.DISCONNECTED) {
                 AppState.log("Wi-Fi: tự ngắt theo cài đặt")
-                VFastService.disconnect(this)
+                VFastService.disconnect(this, manual = false)
             }
             return
         }
         if (mobile && ProfileStore.autoMobile(this)) {
+            if (System.currentTimeMillis() < pausedUntil) return
             val status = AppState.status.value
             if (status == VpnStatus.CONNECTED || status == VpnStatus.CONNECTING) return
             val profiles = ProfileStore.load(this)

@@ -232,7 +232,7 @@ private fun VFastApp() {
                     letterSpacing = 6.sp,
                     fontFamily = FontFamily.Monospace
                 )
-                Text("v1.0.0", color = Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Text("v1.2.0", color = Muted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
             Rule()
 
@@ -300,7 +300,7 @@ private fun VFastApp() {
                                     if (selectedId == p.id) selectedId = profiles.firstOrNull()?.id ?: ""
                                     ProfileStore.select(ctx, selectedId)
                                     ProfileStore.save(ctx, profiles)
-                                    if (status != VpnStatus.DISCONNECTED) VFastService.disconnect(ctx)
+                                    if (status != VpnStatus.DISCONNECTED) VFastService.disconnect(ctx, manual = false)
                                 }
                                 .padding(horizontal = 8.dp, vertical = 6.dp)
                         )
