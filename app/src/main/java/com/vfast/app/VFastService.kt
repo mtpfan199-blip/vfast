@@ -15,8 +15,11 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import libv2ray.CoreCallbackHandler
 import libv2ray.CoreController
@@ -46,6 +49,8 @@ class VFastService : VpnService() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tun: ParcelFileDescriptor? = null
     private var controller: CoreController? = null
+    private var guardJob: Job? = null
+    private var current: Profile? = null
 
     private val callback = object : CoreCallbackHandler {
         override fun startup(): Long = 0L
@@ -122,6 +127,7 @@ class VFastService : VpnService() {
     }
 
     private suspend fun connectProfile(p: Profile) {
+        current = p
         try {
             stopCoreOnly()
             AppState.setStatus(VpnStatus.CONNECTING)
@@ -148,11 +154,37 @@ class VFastService : VpnService() {
             AppState.setStatus(VpnStatus.CONNECTED)
             AppState.log("Đã kết nối · core ${Libv2ray.checkVersionX()}")
             notifyStatus("Đang bảo vệ kết nối")
+            startGuard(p)
         } catch (t: Throwable) {
             AppState.log("Lỗi kết nối: ${t.message ?: t.javaClass.simpleName}")
             stopCoreOnly()
             AppState.setStatus(VpnStatus.DISCONNECTED)
             stopSelf()
+        }
+    }
+
+    /** Xray reports the tunnel alive even when the path is dead; probe through the core and rebuild on stall. */
+    private fun startGuard(p: Profile) {
+        guardJob?.cancel()
+        guardJob = scope.launch {
+            var fails = 0
+            while (isActive) {
+                delay(20_000)
+                val c = controller ?: continue
+                val ok = runCatching { c.measureDelay("https://www.gstatic.com/generate_204") }.isSuccess
+                if (ok) {
+                    if (fails > 0) AppState.log("Đường truyền đã ổn định lại")
+                    fails = 0
+                } else {
+                    fails++
+                    AppState.log("Không có phản hồi qua tunnel ($fails/2)")
+                    if (fails >= 2) {
+                        fails = 0
+                        AppState.log("Tự kết nối lại…")
+                        connectProfile(p)
+                    }
+                }
+            }
         }
     }
 
@@ -164,6 +196,9 @@ class VFastService : VpnService() {
     }
 
     private suspend fun stopTunnel() {
+        guardJob?.cancel()
+        guardJob = null
+        current = null
         AppState.setStatus(VpnStatus.DISCONNECTING)
         AppState.log("Đang ngắt kết nối…")
         stopCoreOnly()
@@ -180,6 +215,7 @@ class VFastService : VpnService() {
     }
 
     override fun onDestroy() {
+        guardJob?.cancel()
         stopCoreOnly()
         if (AppState.status.value != VpnStatus.DISCONNECTED) {
             AppState.setStatus(VpnStatus.DISCONNECTED)

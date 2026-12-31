@@ -64,6 +64,8 @@ object ProfileStore {
     private const val PREFS = "vfast"
     private const val KEY_LIST = "profiles"
     private const val KEY_SELECTED = "selected"
+    private const val KEY_SUB_URL = "sub_url"
+    private const val KEY_SUB_TS = "sub_ts"
 
     fun load(ctx: Context): List<Profile> {
         val raw = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_LIST, "[]") ?: "[]"
@@ -85,6 +87,18 @@ object ProfileStore {
     fun select(ctx: Context, id: String) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_SELECTED, id).apply()
     }
+
+    fun subscriptionUrl(ctx: Context): String =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_SUB_URL, "") ?: ""
+
+    fun subscriptionUpdatedAt(ctx: Context): Long =
+        ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getLong(KEY_SUB_TS, 0L)
+
+    fun saveSubscription(ctx: Context, url: String) {
+        val e = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
+        if (url.isBlank()) e.remove(KEY_SUB_URL) else e.putString(KEY_SUB_URL, url)
+        e.putLong(KEY_SUB_TS, System.currentTimeMillis()).apply()
+    }
 }
 
 object LinkParser {
@@ -98,6 +112,23 @@ object LinkParser {
             s.startsWith("ss://", true) -> parseShadowsocks(s)
             else -> throw IllegalArgumentException("Link không hỗ trợ (cần vless, vmess, trojan hoặc ss)")
         }
+    }
+
+    /** Subscription bodies are either a base64 blob or newline-separated links. */
+    fun parseBulk(body: String): List<Profile> {
+        val text = body.trim()
+        if (text.isEmpty()) throw IllegalArgumentException("Nội dung đăng ký trống")
+        val plain = if (text.contains("://")) text else runCatching { decodeBase64(text) }.getOrNull() ?: text
+        val links = plain.split('\n', '\r')
+            .map { it.trim() }
+            .filter { it.contains("://") }
+        if (links.isEmpty()) throw IllegalArgumentException("Không tìm thấy link nào trong nội dung")
+        val out = ArrayList<Profile>()
+        for (l in links) {
+            runCatching { out.add(parse(l)) }
+        }
+        if (out.isEmpty()) throw IllegalArgumentException("Có link nhưng không parse được")
+        return out
     }
 
     private fun query(uri: Uri): Map<String, String> {

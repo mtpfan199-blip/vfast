@@ -5,10 +5,12 @@
 ## Tính năng
 
 - Dán link từ bộ nhớ tạm hoặc nhập tay.
+- Nhập **link đăng ký https://** (subscription): tải danh sách máy chủ, tự giải mã base64, lưu nguồn, tự làm mới sau 12 giờ, có nút **Cập nhật** thủ công.
 - Hỗ trợ VLESS, VMess, Trojan, Shadowsocks.
 - Transport: TCP, WebSocket, httpupgrade, gRPC, h2, kcp.
 - TLS/Reality: SNI, ALPN, fingerprint, flow.
 - Bật/tắt VPN một chạm, thông báo trạng thái, đồng hồ phiên, nhật ký realtime.
+- Tự kết nối lại: sau khi kết nối, app đo lại tunnel mỗi 20 giây qua Xray; hai lần lỗi liên tiếp thì tự dựng lại tunnel (giống cơ chế ConnectionGuard của Neko).
 - DNS đi qua tunnel; IP nội bộ (LAN, loopback) đi trực tiếp.
 - Giao diện tối nền nâu than, accent cam đất; không quảng cáo, không analytics, không gọi server lạ.
 
@@ -16,13 +18,13 @@
 
 Tải APK ở mục **Releases**:
 
-- `VFast-1.0.0-arm64-v8a.apk` cho hầu hết điện thoại Android hiện nay.
-- `VFast-1.0.0-armeabi-v7a.apk` cho máy 32-bit.
+- `VFast-1.0.1-arm64-v8a.apk` cho hầu hết điện thoại Android hiện nay.
+- `VFast-1.0.1-armeabi-v7a.apk` cho máy 32-bit.
 
 Kiểm tra SHA-256 trong `SHA256SUMS.txt` trước khi cài.
 
 1. Cài APK, cho phép cài từ nguồn không rõ.
-2. Mở VFast, dán link máy chủ vào ô **THÊM LINK**, bấm **Thêm**.
+2. Mở VFast, dán link máy chủ hoặc link đăng ký `https://...` vào ô **THÊM LINK**, bấm **Thêm**.
 3. Chọn máy chủ, bấm **KẾT NỐI**, đồng ý hộp thoại VPN.
 4. Kiểm tra IP tại `https://ifconfig.me`.
 

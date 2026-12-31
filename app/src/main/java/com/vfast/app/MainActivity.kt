@@ -57,8 +57,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.net.HttpURLConnection
+import java.net.URL
 
 private val Ink = Color(0xFF14110F)
 private val Band = Color(0xFF1D1815)
@@ -86,6 +90,8 @@ private fun VFastApp() {
     var selectedId by remember { mutableStateOf(ProfileStore.selected(ctx).ifBlank { profiles.firstOrNull()?.id ?: "" }) }
     var linkText by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
+    var subUrl by remember { mutableStateOf(ProfileStore.subscriptionUrl(ctx)) }
+    var busyImport by remember { mutableStateOf(false) }
 
     val status by AppState.status.collectAsState()
     val logs by AppState.logs.collectAsState()
@@ -124,10 +130,56 @@ private fun VFastApp() {
         }
     }
 
+    suspend fun fetchBody(url: String): String = withContext(Dispatchers.IO) {
+        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
+            connectTimeout = 15000
+            readTimeout = 20000
+            instanceFollowRedirects = true
+            setRequestProperty("User-Agent", "VFast/1.0")
+            setRequestProperty("Accept", "*/*")
+        }
+        try {
+            val code = conn.responseCode
+            if (code !in 200..299) throw IllegalStateException("Máy chủ trả về HTTP $code")
+            conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    fun importSubscription(url: String, announce: Boolean) {
+        scope.launch {
+            busyImport = true
+            error = null
+            try {
+                val body = fetchBody(url)
+                val incoming = LinkParser.parseBulk(body)
+                profiles.clear()
+                profiles.addAll(incoming)
+                selectedId = profiles.first().id
+                ProfileStore.select(ctx, selectedId)
+                ProfileStore.save(ctx, profiles)
+                ProfileStore.saveSubscription(ctx, url)
+                subUrl = url
+                linkText = ""
+                AppState.log("Đã nhập ${incoming.size} máy chủ từ đăng ký")
+                if (announce) AppState.log("Nguồn: ${URL(url).host}")
+            } catch (t: Throwable) {
+                error = "Không tải được đăng ký: ${t.message ?: t.javaClass.simpleName}"
+            } finally {
+                busyImport = false
+            }
+        }
+    }
+
     fun addLink(raw: String) {
         val text = raw.trim()
         if (text.isEmpty()) {
             error = "Dán link vào trước đã"
+            return
+        }
+        if (text.startsWith("http://", true) || text.startsWith("https://", true)) {
+            importSubscription(text, announce = true)
             return
         }
         runCatching { LinkParser.parse(text) }.onSuccess { p ->
@@ -140,6 +192,14 @@ private fun VFastApp() {
             AppState.log("Đã thêm ${p.name} (${p.protocol})")
         }.onFailure { e ->
             error = e.message ?: "Link không hợp lệ"
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        val saved = ProfileStore.subscriptionUrl(ctx)
+        if (saved.isNotBlank()) {
+            val age = System.currentTimeMillis() - ProfileStore.subscriptionUpdatedAt(ctx)
+            if (age > 12L * 60 * 60 * 1000) importSubscription(saved, announce = false)
         }
     }
 
@@ -251,7 +311,7 @@ private fun VFastApp() {
                         .padding(horizontal = 14.dp, vertical = 13.dp)
                 ) {
                     if (linkText.isEmpty()) {
-                        Text("vless://… hoặc vmess://…", color = Muted.copy(alpha = 0.55f), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
+                        Text("vless://… hoặc https://… (link đăng ký)", color = Muted.copy(alpha = 0.55f), fontSize = 13.sp, fontFamily = FontFamily.Monospace)
                     }
                     BasicTextField(
                         value = linkText,
@@ -264,14 +324,29 @@ private fun VFastApp() {
                 }
 
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    QuietAction("Dán") {
+                    QuietAction(if (busyImport) "Đang tải…" else "Dán") {
                         val clip = clipboard.getText()?.text
                         if (clip.isNullOrBlank()) error = "Bộ nhớ tạm trống" else linkText = clip
                     }
                     Spacer(Modifier.width(18.dp))
-                    QuietAction("Thêm") { addLink(linkText) }
+                    QuietAction("Thêm") { if (!busyImport) addLink(linkText) }
                     Spacer(Modifier.width(18.dp))
                     QuietAction("Xoá ô") { linkText = ""; error = null }
+                    if (subUrl.isNotBlank()) {
+                        Spacer(Modifier.width(18.dp))
+                        QuietAction("Cập nhật") { if (!busyImport) importSubscription(subUrl, announce = true) }
+                    }
+                }
+                if (subUrl.isNotBlank()) {
+                    Text(
+                        "Nguồn: ${subUrl.take(48)}${if (subUrl.length > 48) "…" else ""}",
+                        color = Muted.copy(alpha = 0.7f),
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 6.dp)
+                    )
                 }
                 error?.let {
                     Text(it, color = Ember, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
