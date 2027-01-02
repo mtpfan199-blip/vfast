@@ -1,0 +1,4 @@
+build/
+dist/
+rsrc_windows_*.syso
+VFast.exe

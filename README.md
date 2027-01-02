@@ -1,6 +1,6 @@
 # VFast 2.0.0
 
-Bản Android của **Neko v2ray** (`KevinSamaVn/neko_v2ray`, Windows): cùng giao diện, cùng danh sách máy chủ, cùng tài khoản/đơn hàng, cùng chuẩn đoán lỗi và cùng cơ chế tunnel. Viết bằng Kotlin + Jetpack Compose, chạy Xray-core qua `libv2ray` tự build (có bản vá Neko), dùng `VpnService` của Android, không cần root.
+Bản Android và Windows của **Neko v2ray** (`KevinSamaVn/neko_v2ray`): cùng giao diện, cùng danh sách máy chủ, cùng chuẩn đoán lỗi và cùng cơ chế tunnel. Android viết bằng Kotlin + Jetpack Compose, chạy Xray-core qua `libv2ray` tự build (có bản vá Neko), dùng `VpnService`, không cần root. Windows là bản fork của app Neko gốc, giữ engine Xray/Wintun/WebView2 nhưng **bỏ tài khoản Neko, portal `you.nekovpn.org`, đơn hàng, avatar và tự kiểm tra cập nhật**.
 
 Mã nguồn: <https://github.com/mtpfan199-blip/vfast>. Dự án gốc: <https://github.com/KevinSamaVn/neko_v2ray>.
 
@@ -33,6 +33,18 @@ A53EE60AAA4C51A68BD99123ADB7C4880EA0FF05886896129CA0C206B6DB10D4  VFast-2.0.0-ar
 
 Cài đặt: cho phép cài từ nguồn không rõ → mở VFast → **Máy chủ → Thêm** dán link hoặc đăng nhập tài khoản ở **Cài đặt → Tài khoản** → chọn máy chủ → bấm nút tròn → đồng ý hộp thoại VPN → kiểm tra IP tại `https://ifconfig.me` (link subscription của panel `vpn.vuongvin.dpdns.org` có dạng `https://vpn.vuongvin.dpdns.org/s/<token>`).
 
+## Windows
+
+Tải `VFast-2.0.0-windows-x64.zip` ở mục **Releases**, giải nén ra thư mục có quyền ghi, giữ `wintun.dll` cạnh `VFast.exe`, rồi chạy `VFast.exe` với quyền administrator. Máy cần Windows 10/11 x64 và Microsoft Edge WebView2 Runtime.
+
+```text
+d91f87f066aebb70e4c393b4a8bc1b9c390442013fa3496e8c3292110602cfa9  VFast-2.0.0-windows-x64.zip
+```
+
+Bản Windows dùng chung engine và giao diện với Neko nhưng đã bỏ hẳn: đăng nhập/đăng xuất, đồng bộ tài khoản, đơn hàng, avatar, request tới `you.nekovpn.org`, kiểm tra/tải cập nhật từ `KevinSamaVn/neko_v2ray`, và nút mở `nekovpn.org`. Dữ liệu nằm riêng tại `%APPDATA%\VFast for Windows\vfast.json` và `%LOCALAPPDATA%\VFast for Windows\WebView2`.
+
+Chi tiết build, kiểm chứng và giấy phép: [`windows/README.md`](windows/README.md).
+
 ## Build từ nguồn
 
 Yêu cầu:
@@ -51,6 +63,16 @@ gradle assembleRelease
 APK nằm ở `app/build/outputs/apk/release/`: `app-arm64-v8a-release.apk`, `app-armeabi-v7a-release.apk` (splits theo ABI, `minSdk 24`, `targetSdk 35`).
 
 Ký release: keystore tại `keystore/vfast.jks` (không commit), mật khẩu lấy từ `VFAST_STORE_PASS` / `VFAST_KEY_PASS` (mặc định của kho local là `vfast2026`). Không có keystore thì build dùng debug key.
+
+### Windows
+
+Cần Go 1.27+, git, PowerShell 5.1+ và mạng:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File windows\scripts\build.ps1 -Version 2.0.0
+```
+
+Script clone Xray-core đúng commit trong `windows/core/versions.env`, áp 12 patch trong `windows/core/patches/`, tải và kiểm SHA-256 `WinDivert64.sys` + `wintun.dll`, sinh resource bằng `go-winres`, build `VFast.exe` (`CGO_ENABLED=0`, `GOOS=windows`, `GOARCH=amd64`), rồi đóng gói `windows\dist\VFast-2.0.0-windows-x64.zip` kèm licenses và `SHA256SUMS.txt`. Nếu `go` không có trong `PATH`, truyền `-Go <đường-dẫn-go.exe>`.
 
 ### Core (`app/libs/libv2ray.aar`)
 
@@ -110,6 +132,10 @@ Ký release: keystore tại `keystore/vfast.jks` (không commit), mật khẩu l
 - Cấu hình sinh bởi `NekoConfig` (chạy trên JVM với đúng mã Kotlin, link VLESS+WS+TLS thật của `vpn.vuongvin.dpdns.org`): `single`, `together` (2 máy chủ), `lan` + DirectApps + fragment, `servers`, `proxy` (mux) đều qua `xray.exe run -test` phiên bản 26.12.31.
 - Chạy thật cấu hình `NekoConfig` (bỏ tun inbound, thêm SOCKS local) qua proxy `vuongvin`: `ifconfig.me` trả `180.93.196.152`, `cloudflare.com` 200, `generate_204` 204.
 - Các nhánh lỗi `NekoConfigException` (insecure, plugin, transport) được kích hoạt đúng.
+- Windows: `windows\scripts\build.ps1` build thành công bằng Go 1.27.5; `VFast.exe` 35.828.736 B, resource `VFast for Windows` / `CompanyName VFast` / `FileVersion 2.0.0` / `OriginalFilename VFast.exe`; zip `VFast-2.0.0-windows-x64.zip` 14.373.445 B, SHA-256 `d91f87f0…02cfa9`.
+- Windows: quét chuỗi trong exe không còn `you.nekovpn`, `nekovpn`, `KevinSamaVn`, `neko-portal`, `NekoV2ray-Windows`, `api.github.com/repos`, `update.exe`.
+- Windows: `internal/neko` và `internal/engine` test pass; config sinh từ link VLESS thật của `vuongvin` (TunnelConfig và ProxyConfig) qua `xray.exe run -test` đều `Configuration OK`; chạy ProxyConfig qua SOCKS nội bộ cho `ifconfig.me` = `180.93.196.152`, `cloudflare.com` 200.
+- Chưa chạy GUI `VFast.exe` trong môi trường build vì shell không có quyền elevation (app yêu cầu administrator + Wintun); phần này cần mở thử trên máy Windows thật.
 
 Chưa kiểm chứng được trên thiết bị Android thật (không có thiết bị/emulator trong môi trường build): runtime của tun fd + core arm64/armv7, đọc `logcat GoLog`, foreground service từ `BootReceiver` trên Android 14/15, và quyền cài đặt APK. Đây là phần cần thử trên máy thật.
 
