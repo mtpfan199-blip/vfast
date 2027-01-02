@@ -13,221 +13,185 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.launch
-import libv2ray.CoreCallbackHandler
-import libv2ray.CoreController
-import libv2ray.Libv2ray
+import kotlinx.coroutines.withTimeout
 
+/**
+ * The Android network adapter of Neko. Windows binds a Wintun adapter and lets the engine own it;
+ * here the app is a VpnService, builds the tun interface once per tunnel and hands its descriptor to
+ * Xray. The descriptor is kept across core restarts, so replacing servers never drops the adapter.
+ */
 class VFastService : VpnService() {
-
     companion object {
-        private const val ACTION_CONNECT = "com.vfast.app.CONNECT"
-        private const val ACTION_DISCONNECT = "com.vfast.app.DISCONNECT"
-        private const val CHANNEL_ID = "vfast_tunnel"
+        const val ACTION_CONNECT = "com.vfast.app.CONNECT"
+        const val ACTION_DISCONNECT = "com.vfast.app.DISCONNECT"
+        private const val CHANNEL_ID = "neko_tunnel"
         private const val NOTIF_ID = 42
 
-        fun connect(ctx: Context, profile: Profile) {
-            val i = Intent(ctx, VFastService::class.java)
-                .setAction(ACTION_CONNECT)
-                .putExtra("profile", profile.id)
-            ContextCompat.startForegroundService(ctx, i)
+        @Volatile
+        var active: VFastService? = null
+            private set
+
+        @Volatile
+        private var ready: CompletableDeferred<VFastService>? = null
+
+        /** Starts the foreground service and waits until it can build the interface. */
+        suspend fun ensureStarted(ctx: Context): VFastService {
+            active?.let { return it }
+            val waiter = CompletableDeferred<VFastService>()
+            ready = waiter
+            val intent = Intent(ctx, VFastService::class.java).setAction(ACTION_CONNECT)
+            ContextCompat.startForegroundService(ctx, intent)
+            return try {
+                withTimeout(6_000) { waiter.await() }
+            } finally {
+                if (ready === waiter) ready = null
+            }
         }
 
-        fun disconnect(ctx: Context, manual: Boolean = true) {
-            if (manual) AutoConnectService.pauseAuto(30_000)
-            val i = Intent(ctx, VFastService::class.java).setAction(ACTION_DISCONNECT)
-            ContextCompat.startForegroundService(ctx, i)
+        fun requestDisconnect(ctx: Context) {
+            if (active == null) return
+            val intent = Intent(ctx, VFastService::class.java).setAction(ACTION_DISCONNECT)
+            ctx.startService(intent)
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var tun: ParcelFileDescriptor? = null
-    private var controller: CoreController? = null
-    private var guardJob: Job? = null
-    private var current: Profile? = null
-
-    private val callback = object : CoreCallbackHandler {
-        override fun startup(): Long = 0L
-        override fun shutdown(): Long = 0L
-        override fun onEmitStatus(code: Long, message: String?): Long {
-            if (!message.isNullOrBlank()) AppState.log(message)
-            return 0L
-        }
-    }
+    private var leaving = false
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CONNECT -> {
-                startForegroundCompat("Đang kết nối…")
-                val profileId = intent.getStringExtra("profile") ?: ""
-                val profile = ProfileStore.load(this).firstOrNull { it.id == profileId }
-                if (profile == null) {
-                    AppState.log("Không tìm thấy cấu hình")
-                    stopSelf()
-                    return START_NOT_STICKY
-                }
-                scope.launch { connectProfile(profile) }
+                startForegroundCompat(AppState.notificationText())
+                active = this
+                leaving = false
+                ready?.complete(this)
+                ready = null
+                return START_NOT_STICKY
             }
             ACTION_DISCONNECT -> {
-                startForegroundCompat("Đang ngắt kết nối…")
-                scope.launch { stopTunnel() }
-            }
-            else -> {
-                stopSelf()
+                AppState.scope.launch { AppState.disconnect() }
+                return START_NOT_STICKY
             }
         }
-        return START_STICKY
+        return START_NOT_STICKY
+    }
+
+    private fun notification(text: String, withDisconnect: Boolean): Notification {
+        val open = PendingIntent.getActivity(
+            this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.ic_lock_lock)
+            .setContentTitle("Neko v2ray")
+            .setContentText(text)
+            .setContentIntent(open)
+            .setOngoing(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+        if (withDisconnect) {
+            val stop = PendingIntent.getService(
+                this, 1, Intent(this, VFastService::class.java).setAction(ACTION_DISCONNECT),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            builder.addAction(android.R.drawable.ic_menu_close_clear_cancel, "Ngắt", stop)
+        }
+        return builder.build()
     }
 
     private fun startForegroundCompat(text: String) {
         val nm = getSystemService(NotificationManager::class.java)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && nm.getNotificationChannel(CHANNEL_ID) == null) {
-            val ch = NotificationChannel(CHANNEL_ID, "VFast tunnel", NotificationManager.IMPORTANCE_LOW)
+            val ch = NotificationChannel(CHANNEL_ID, "Neko v2ray", NotificationManager.IMPORTANCE_LOW)
             ch.setShowBadge(false)
             nm.createNotificationChannel(ch)
         }
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("VFast")
-            .setContentText(text)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
         val type = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
-        ServiceCompat.startForeground(this, NOTIF_ID, notification, type)
+        ServiceCompat.startForeground(this, NOTIF_ID, notification(text, true), type)
     }
 
-    private fun notifyStatus(text: String) {
-        val nm = getSystemService(NotificationManager::class.java)
-        val open = PendingIntent.getActivity(
-            this, 0, Intent(this, MainActivity::class.java),
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-        val n: Notification = NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_lock_lock)
-            .setContentTitle("VFast")
-            .setContentText(text)
-            .setContentIntent(open)
-            .setOngoing(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_LOW)
-            .build()
-        nm.notify(NOTIF_ID, n)
-    }
-
-    private suspend fun connectProfile(p: Profile) {
-        current = p
-        try {
-            stopCoreOnly()
-            AppState.setStatus(VpnStatus.CONNECTING)
-            AppState.log("Bắt đầu kết nối ${p.name} (${p.address}:${p.port})")
-
-            val config = XrayConfig.build(p, ProfileStore.lanShare(this))
-
-            val builder = Builder()
-                .setSession("VFast")
-                .setMtu(1500)
-                .addAddress("172.19.0.1", 30)
-                .addRoute("0.0.0.0", 0)
-                // Carry IPv6 inside the tunnel too, otherwise IPv6-capable networks
-                // (Viettel 4G included) can leak traffic around the VPN.
-                .addAddress("fc00::10:1:0:1", 126)
-                .addRoute("::", 0)
-                .addDnsServer("1.1.1.1")
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
-            runCatching { builder.addDisallowedApplication(packageName) }
-            val fd = builder.establish() ?: throw IllegalStateException("Không tạo được giao diện VPN")
-            tun = fd
-
-            Libv2ray.initCoreEnv(filesDir.absolutePath, "")
-            val ctrl = CoreController(callback)
-            ctrl.startLoop(config, fd.fd)
-            controller = ctrl
-
-            AppState.setStatus(VpnStatus.CONNECTED)
-            AppState.log("Đã kết nối · core ${Libv2ray.checkVersionX()}")
-            val lanNote = if (ProfileStore.lanShare(this)) " · LAN SOCKS5 :10808" else ""
-            notifyStatus("Đang bảo vệ kết nối$lanNote")
-            startGuard(p)
-        } catch (t: Throwable) {
-            AppState.log("Lỗi kết nối: ${t.message ?: t.javaClass.simpleName}")
-            stopCoreOnly()
-            AppState.setStatus(VpnStatus.DISCONNECTED)
-            stopSelf()
+    fun updateNotification(text: String) {
+        if (active !== this) return
+        runCatching {
+            getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(text, true))
         }
     }
 
-    /** Xray reports the tunnel alive even when the path is dead; probe through the core and rebuild on stall. */
-    private fun startGuard(p: Profile) {
-        guardJob?.cancel()
-        guardJob = scope.launch {
-            var fails = 0
-            while (isActive) {
-                delay(20_000)
-                val c = controller ?: continue
-                val ok = runCatching { c.measureDelay("https://www.gstatic.com/generate_204") }.isSuccess
-                if (ok) {
-                    if (fails > 0) AppState.log("Đường truyền đã ổn định lại")
-                    fails = 0
-                } else {
-                    fails++
-                    AppState.log("Không có phản hồi qua tunnel ($fails/2)")
-                    if (fails >= 2) {
-                        fails = 0
-                        AppState.log("Tự kết nối lại…")
-                        connectProfile(p)
-                    }
-                }
-            }
+    private fun dnsServer(preferred: String): String {
+        val text = preferred.trim()
+        if (text.isEmpty()) return "1.1.1.1"
+        val numeric = Regex("^[0-9a-fA-F:.]+$")
+        if (!numeric.matches(text)) return "1.1.1.1"
+        return try {
+            val addr = java.net.InetAddress.getByName(text)
+            if (addr.hostAddress != null) text else "1.1.1.1"
+        } catch (_: Throwable) {
+            "1.1.1.1"
         }
     }
 
-    private fun stopCoreOnly() {
-        runCatching { controller?.stopLoop() }
-        controller = null
+    /**
+     * Builds the tun interface for these settings. The app itself and DirectApps bypass the VPN, so
+     * Xray reaches the real network and the phone reaches Xray's probes directly.
+     */
+    fun openTun(settings: Settings): ParcelFileDescriptor? {
+        closeTun()
+        val builder = Builder()
+            .setSession("Neko v2ray")
+            .setMtu(1500)
+            .addAddress("172.19.0.1", 30)
+            .addRoute("0.0.0.0", 0)
+            .addAddress("fc00::10:1:0:1", 126)
+            .addRoute("::", 0)
+            .addDnsServer(dnsServer(settings.remoteDNS))
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) builder.setMetered(false)
+        runCatching { builder.addDisallowedApplication(packageName) }
+        for (app in settings.directApps) {
+            val name = app.trim()
+            if (name.isEmpty() || name == packageName) continue
+            runCatching { builder.addDisallowedApplication(name) }
+        }
+        val fd = try {
+            builder.establish()
+        } catch (_: Throwable) {
+            null
+        } ?: return null
+        tun = fd
+        return fd
+    }
+
+    fun currentTun(): ParcelFileDescriptor? = tun
+
+    fun closeTun() {
         runCatching { tun?.close() }
         tun = null
     }
 
-    private suspend fun stopTunnel() {
-        guardJob?.cancel()
-        guardJob = null
-        current = null
-        AppState.setStatus(VpnStatus.DISCONNECTING)
-        AppState.log("Đang ngắt kết nối…")
-        stopCoreOnly()
-        AppState.setStatus(VpnStatus.DISCONNECTED)
-        AppState.log("Đã ngắt")
-        stopForeground(STOP_FOREGROUND_REMOVE)
+    /** Removes the notification and ends the service after the tunnel has been stopped. */
+    fun finishService() {
+        leaving = true
+        closeTun()
+        runCatching { stopForeground(STOP_FOREGROUND_REMOVE) }
+        if (active === this) active = null
         stopSelf()
     }
 
     override fun onRevoke() {
-        AppState.setStatus(VpnStatus.DISCONNECTING)
-        scope.launch { stopTunnel() }
+        AppState.scope.launch { AppState.onRevoked() }
         super.onRevoke()
     }
 
     override fun onDestroy() {
-        guardJob?.cancel()
-        stopCoreOnly()
-        if (AppState.status.value != VpnStatus.DISCONNECTED) {
-            AppState.setStatus(VpnStatus.DISCONNECTED)
+        closeTun()
+        if (active === this) {
+            active = null
+            NekoEngine.stop()
+            if (!leaving) {
+                AppState.scope.launch { AppState.onServiceLost() }
+            }
         }
-        scope.cancel()
         super.onDestroy()
     }
 }
